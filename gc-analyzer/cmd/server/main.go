@@ -38,16 +38,35 @@ func main() {
 	eventService := service.NewEventService(mongoStore)
 	parseService := service.NewParseService(mongoStore, cfg)
 
+	// Initialize cleanup service and scheduler
+	retentionDays := cfg.Analyzer.DataRetentionDays
+	if retentionDays <= 0 {
+		retentionDays = 14 // Default 14-day retention
+	}
+	cleanupHour := cfg.Analyzer.CleanupScheduleHour
+	if cleanupHour <= 0 || cleanupHour > 23 {
+		cleanupHour = 2 // Default to 2 AM
+	}
+	cleanupService := service.NewCleanupService(mongoStore, retentionDays)
+	cleanupScheduler := service.NewCleanupScheduler(cleanupService, cleanupHour)
+
 	// Initialize handlers
 	fileHandler := handler.NewFileHandler(fileService, parseService)
 	eventHandler := handler.NewEventHandler(eventService)
 	statsHandler := handler.NewStatsHandler(mongoStore, eventService)
 	diagnosisHandler := handler.NewDiagnosisHandler(mongoStore, eventService)
 	healthHandler := handler.NewHealthHandler(mongoStore)
+	cleanupHandler := handler.NewCleanupHandler(cleanupService, cleanupScheduler)
 
 	// Initialize WebSocket hub
 	hub := websocket.NewHub(fileService, parseService)
 	go hub.Run()
+
+	// Start cleanup scheduler
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cleanupScheduler.Start(ctx)
+	log.Println("Cleanup scheduler started (runs daily at 2 AM)")
 
 	// Setup Gin router
 	if os.Getenv("GIN_MODE") == "" {
@@ -67,6 +86,18 @@ func main() {
 		v1.GET("/ready", healthHandler.Ready)
 		v1.GET("/live", healthHandler.Live)
 		v1.GET("/metrics", healthHandler.Metrics)
+
+		// Cleanup endpoints
+		cleanup := v1.Group("/cleanup")
+		{
+			cleanup.GET("/stats", cleanupHandler.GetStorageStats)
+			cleanup.GET("/status", cleanupHandler.GetCleanupStatus)
+			cleanup.POST("/run", cleanupHandler.TriggerCleanup)
+			cleanup.POST("/dry-run", cleanupHandler.DryRunCleanup)
+			cleanup.DELETE("/files/:id", cleanupHandler.CleanupFileByID)
+			cleanup.POST("/scheduler/start", cleanupHandler.StartScheduler)
+			cleanup.POST("/scheduler/stop", cleanupHandler.StopScheduler)
+		}
 
 		// File management
 		files := v1.Group("/files")
@@ -134,11 +165,15 @@ func main() {
 
 	log.Println("Shutting down server...")
 
-	// Give outstanding requests 30 seconds to complete
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	// Stop cleanup scheduler
+	cleanupScheduler.Stop()
+	log.Println("Cleanup scheduler stopped")
 
-	if err := server.Shutdown(ctx); err != nil {
+	// Give outstanding requests 30 seconds to complete
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer shutdownCancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Fatalf("Server forced to shutdown: %v", err)
 	}
 

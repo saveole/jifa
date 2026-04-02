@@ -562,3 +562,117 @@ gc-analyzer/cmd/server/
 └── main.go                   - 服务入口点（Gin 路由配置）
 ```
 
+
+## task6: 实现数据清理和定时任务
+
+**分析过程 (Analysis)**:
+- 阅读了 design document 中关于数据清理的设计，了解了 14 天数据保留策略和每日凌晨 2 点清理的需求
+- 分析了已有的 cleanup_service.go 和 scheduler.go，发现类型不匹配问题
+- 发现 CleanupStore 接口期望返回 *CleanupStats 但 MongoDB 返回 *CascadeDeleteStats
+- 发现 MongoDB store 已实现 FindExpiredFiles、DeleteFileWithCascade、GetStorageStats 方法
+- 确认需要创建 cleanup_handler.go 提供 API 端点
+- 确认需要在 main.go 中集成 cleanup service 和 scheduler
+
+**实现步骤 (Implementation)**:
+1. 修复类型不匹配问题：
+   - 更新 MongoDB.DeleteFileWithCascade 返回 5 个独立值而不是结构体
+   - 更新 CleanupStore 接口匹配新签名
+   - 更新 CleanupService 使用新的 API
+   - 更新测试 mock 实现新接口
+
+2. 创建 cleanup_handler.go：
+   - GetStorageStats: 获取存储统计
+   - GetCleanupStatus: 获取清理状态
+   - TriggerCleanup: 手动触发清理
+   - DryRunCleanup: 模拟清理（不实际删除）
+   - CleanupFileByID: 清理指定文件
+   - StartScheduler: 启动调度器
+   - StopScheduler: 停止调度器
+
+3. 集成到 main.go：
+   - 初始化 CleanupService（使用配置中的 retention days）
+   - 初始化 CleanupScheduler（使用配置中的 cleanup hour）
+   - 注册 cleanup API 路由到 /api/v1/cleanup/
+   - 服务器启动时自动启动 scheduler
+   - 服务器关闭时停止 scheduler
+
+4. 配置支持：
+   - 使用 cfg.Analyzer.DataRetentionDays（默认 14 天）
+   - 使用 cfg.Analyzer.CleanupScheduleHour（默认凌晨 2 点）
+
+**遇到的问题 (Issues)**:
+1. 类型不匹配 - CleanupStats vs CascadeDeleteStats
+   - 原因：service 层和 store 层定义了不同的类型
+   - 解决：统一使用 store.CleanupStorageStats，更新接口签名
+
+2. ErrorResponse 使用错误
+   - 原因：ErrorResponse 是结构体不是函数
+   - 解决：使用 c.JSON(status, ErrorResponse{Error: msg}) 格式
+
+**验证结果 (Verification)**:
+- 测试命令：`go build ./...`
+- 测试输出：
+  ```
+  (build completed with no errors)
+  ```
+- 结论：✅ 通过
+
+- 测试命令：`go test -v ./internal/service/...`
+- 测试输出：
+  ```
+  === RUN   TestCleanupService_CleanupExpiredFiles
+  2026/04/02 20:42:41 Cleanup completed: CleanupStats{files=1, events=100, statistics=1, diagnoses=1, bytes=0, duration=1.737µs}
+  --- PASS: TestCleanupService_CleanupExpiredFiles (0.00s)
+  === RUN   TestCleanupService_NoExpiredFiles
+  --- PASS: TestCleanupService_NoExpiredFiles (0.00s)
+  === RUN   TestCleanupService_MultipleExpiredFiles
+  --- PASS: TestCleanupService_MultipleExpiredFiles (0.00s)
+  === RUN   TestScheduler_StartStop
+  2026/04/02 20:42:41 Next cleanup scheduled for: 2026-04-03T02:00:00+08:00
+  2026/04/02 20:42:41 Scheduler stopped: stop signal received
+  --- PASS: TestScheduler_StartStop (0.01s)
+  ... (all 23 tests pass)
+  PASS
+  ok  	gc-analyzer/internal/service	0.036s
+  ```
+- 结论：✅ 通过
+
+- 测试命令：`go test ./...`
+- 测试输出：
+  ```
+  ok  	gc-analyzer/internal/diagnose	1.166s
+  ok  	gc-analyzer/internal/parser	0.841s
+  ok  	gc-analyzer/internal/service	0.036s
+  ok  	gc-analyzer/internal/watcher	4.300s
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/internal/service/
+├── cleanup_service.go       - 清理服务实现
+├── cleanup_service_test.go  - 清理服务测试
+├── scheduler.go             - 定时任务调度器
+└── scheduler_test.go        - 调度器测试
+
+gc-analyzer/internal/store/
+└── mongodb.go               - MongoDB store（含清理相关方法）
+
+gc-analyzer/internal/api/handler/
+└── cleanup_handler.go       - 清理 API handler
+
+gc-analyzer/cmd/server/
+└── main.go                  - 服务入口点（集成 cleanup service 和 scheduler）
+```
+
+**API 端点**:
+```
+/api/v1/cleanup
+├── GET  /stats              # 获取存储统计
+├── GET  /status             # 获取清理状态
+├── POST /run                # 手动触发清理
+├── POST /dry-run            # 模拟清理
+├── DELETE /files/:id        # 清理指定文件
+├── POST /scheduler/start    # 启动调度器
+└── POST /scheduler/stop     # 停止调度器
+```

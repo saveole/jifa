@@ -389,3 +389,116 @@ func (m *MongoDB) GetAllEvents(ctx context.Context, fileID primitive.ObjectID) (
 	}
 	return events, nil
 }
+
+// Cleanup-related methods
+
+// FindExpiredFiles finds all files created before the cutoff time
+func (m *MongoDB) FindExpiredFiles(ctx context.Context, cutoffTime time.Time) ([]model.File, error) {
+	filter := bson.M{
+		"created_at": bson.M{"$lt": cutoffTime},
+	}
+
+	cursor, err := m.database.Collection(FilesCollection).Find(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var files []model.File
+	if err := cursor.All(ctx, &files); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// DeleteFileWithCascade deletes a file and all its associated data (events, statistics, diagnosis)
+// Returns statistics about what was deleted
+func (m *MongoDB) DeleteFileWithCascade(ctx context.Context, id primitive.ObjectID) (int64, int64, int64, int64, error) {
+	var filesDeleted, eventsDeleted, statisticsDeleted, diagnosesDeleted int64
+
+	// Delete associated events
+	eventsResult, err := m.database.Collection(EventsCollection).DeleteMany(ctx, bson.M{"file_id": id})
+	if err != nil {
+		return 0, 0, 0, 0, fmt.Errorf("failed to delete events: %w", err)
+	}
+	eventsDeleted = eventsResult.DeletedCount
+
+	// Delete associated statistics
+	statsResult, err := m.database.Collection(StatisticsCollection).DeleteOne(ctx, bson.M{"file_id": id})
+	if err != nil {
+		return 0, 0, 0, 0, fmt.Errorf("failed to delete statistics: %w", err)
+	}
+	statisticsDeleted = statsResult.DeletedCount
+
+	// Delete associated diagnosis
+	diagnosisResult, err := m.database.Collection(DiagnosisCollection).DeleteOne(ctx, bson.M{"file_id": id})
+	if err != nil {
+		return 0, 0, 0, 0, fmt.Errorf("failed to delete diagnosis: %w", err)
+	}
+	diagnosesDeleted = diagnosisResult.DeletedCount
+
+	// Delete the file
+	fileResult, err := m.database.Collection(FilesCollection).DeleteOne(ctx, bson.M{"_id": id})
+	if err != nil {
+		return 0, 0, 0, 0, fmt.Errorf("failed to delete file: %w", err)
+	}
+	filesDeleted = fileResult.DeletedCount
+
+	return filesDeleted, eventsDeleted, statisticsDeleted, diagnosesDeleted, nil
+}
+
+// GetStorageStats returns storage statistics
+func (m *MongoDB) GetStorageStats(ctx context.Context) (*CleanupStorageStats, error) {
+	stats := &CleanupStorageStats{
+		CollectionStats: make(map[string]CollectionStat),
+	}
+
+	// Count files
+	fileCount, err := m.database.Collection(FilesCollection).CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	stats.TotalFiles = int(fileCount)
+
+	// Count events
+	eventCount, err := m.database.Collection(EventsCollection).CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	stats.TotalEvents = int(eventCount)
+
+	// Get oldest file age
+	var oldestFile model.File
+	opts := options.FindOne().SetSort(bson.D{{Key: "created_at", Value: 1}})
+	err = m.database.Collection(FilesCollection).FindOne(ctx, bson.M{}, opts).Decode(&oldestFile)
+	if err == nil {
+		stats.OldestFileAge = int(time.Since(oldestFile.CreatedAt).Hours() / 24)
+	}
+
+	// Get collection stats
+	collections := []string{FilesCollection, EventsCollection, StatisticsCollection, DiagnosisCollection}
+	for _, coll := range collections {
+		count, _ := m.database.Collection(coll).CountDocuments(ctx, bson.M{})
+		stats.CollectionStats[coll] = CollectionStat{
+			Count: count,
+		}
+	}
+
+	return stats, nil
+}
+
+// CleanupStorageStats holds storage statistics
+type CleanupStorageStats struct {
+	TotalFiles      int                       `json:"total_files"`
+	TotalEvents     int                       `json:"total_events"`
+	TotalFileSize   int64                     `json:"total_file_size"`
+	OldestFileAge   int                       `json:"oldest_file_age_days"`
+	DatabaseSizeMB  int64                     `json:"database_size_mb"`
+	CollectionStats map[string]CollectionStat `json:"collection_stats"`
+}
+
+// CollectionStat holds statistics for a single collection
+type CollectionStat struct {
+	Count     int64 `json:"count"`
+	SizeBytes int64 `json:"size_bytes"`
+}
