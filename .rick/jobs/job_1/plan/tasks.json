@@ -1,0 +1,113 @@
+{
+  "project": "gc-analyzer",
+  "description": "GC Log Analyzer Go Rewrite - 轻量级实时监控工具",
+  "created_at": "2026-04-02",
+  "test_data": {
+    "location": "docs/data/",
+    "files": [
+      {
+        "name": "p1_gc.log",
+        "size": "5.5MB",
+        "lines": 55132,
+        "gc_events": 3726,
+        "event_types": ["Young (Normal)", "Young (Concurrent Start)", "Remark", "Cleanup"]
+      },
+      {
+        "name": "p1_gc.log.3",
+        "size": "20MB",
+        "lines": 211001,
+        "gc_events": 14403,
+        "event_types": ["Young (Normal)", "Young (Mixed)", "Young (Prepare Mixed)", "Remark", "Cleanup"]
+      }
+    ],
+    "environment": {
+      "jdk": "17.0.7+7",
+      "gc": "G1",
+      "heap_max": "2868M",
+      "region_size": "2M"
+    }
+  },
+  "tasks": [
+    {
+      "id": "task1",
+      "name": "初始化 Go 项目结构和数据模型",
+      "phase": 1,
+      "duration_estimate": "1 day",
+      "dependencies": []
+    },
+    {
+      "id": "task2",
+      "name": "实现 G1 GC 日志解析器",
+      "phase": 1,
+      "duration_estimate": "2 days",
+      "dependencies": ["task1"]
+    },
+    {
+      "id": "task3",
+      "name": "实现文件监控和增量读取服务",
+      "phase": 2,
+      "duration_estimate": "1.5 days",
+      "dependencies": ["task1"]
+    },
+    {
+      "id": "task4",
+      "name": "实现统计计算和诊断引擎",
+      "phase": 2,
+      "duration_estimate": "2 days",
+      "dependencies": ["task1", "task2"]
+    },
+    {
+      "id": "task5",
+      "name": "实现 REST API 和 WebSocket 服务",
+      "phase": 2,
+      "duration_estimate": "2 days",
+      "dependencies": ["task1", "task2", "task3", "task4"]
+    },
+    {
+      "id": "task6",
+      "name": "实现数据清理和定时任务",
+      "phase": 2,
+      "duration_estimate": "0.5 day",
+      "dependencies": ["task1", "task5"]
+    },
+    {
+      "id": "task7",
+      "name": "实现前端基础框架和布局",
+      "phase": 3,
+      "duration_estimate": "1 day",
+      "dependencies": ["task5"]
+    },
+    {
+      "id": "task8",
+      "name": "实现前端 Dashboard 和图表组件",
+      "phase": 3,
+      "duration_estimate": "2 days",
+      "dependencies": ["task7"]
+    },
+    {
+      "id": "task9",
+      "name": "实现前端事件列表和诊断展示",
+      "phase": 3,
+      "duration_estimate": "1.5 days",
+      "dependencies": ["task7"]
+    },
+    {
+      "id": "task10",
+      "name": "实现 Docker 部署和前端嵌入",
+      "phase": 4,
+      "duration_estimate": "1 day",
+      "dependencies": ["task5", "task6", "task7", "task8", "task9"]
+    }
+  ],
+  "execution_order": [
+    ["task1"],
+    ["task2", "task3"],
+    ["task4"],
+    ["task5"],
+    ["task6", "task7"],
+    ["task8", "task9"],
+    ["task10"]
+  ],
+  "total_estimate": "10-12 days",
+  "critical_path": "task1 -> task2 -> task4 -> task5 -> task7 -> task8 -> task10"
+}

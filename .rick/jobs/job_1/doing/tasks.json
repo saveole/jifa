@@ -1,0 +1,143 @@
+{
+  "version": "1.0",
+  "created_at": "2026-04-02T17:55:15.692134514+08:00",
+  "updated_at": "2026-04-02T23:09:46.222909462+08:00",
+  "tasks": [
+    {
+      "task_id": "task1",
+      "task_name": "初始化 Go 项目结构和数据模型",
+      "task_file": "task1.md",
+      "status": "success",
+      "dependencies": null,
+      "attempts": 0,
+      "commit_hash": "7400fff64cd0f192b5b4d068bc3d8c41f178734c",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T18:22:58.774356579+08:00"
+    },
+    {
+      "task_id": "task2",
+      "task_name": "实现 G1 GC 日志解析器",
+      "task_file": "task2.md",
+      "status": "success",
+      "dependencies": [
+        "task1"
+      ],
+      "attempts": 0,
+      "commit_hash": "46cea3431f7b2f67aeb21130a411dd7dc14d3798",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T18:56:28.297310566+08:00"
+    },
+    {
+      "task_id": "task3",
+      "task_name": "实现文件监控和增量读取服务",
+      "task_file": "task3.md",
+      "status": "success",
+      "dependencies": [
+        "task1"
+      ],
+      "attempts": 0,
+      "commit_hash": "079c39fde1b2af47038065345ca2b26054769b95",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T19:14:40.620456506+08:00"
+    },
+    {
+      "task_id": "task4",
+      "task_name": "实现统计计算和诊断引擎",
+      "task_file": "task4.md",
+      "status": "success",
+      "dependencies": [
+        "task1",
+        "task2"
+      ],
+      "attempts": 0,
+      "commit_hash": "e435e88faa440b9b75751f28c69d895d0a591e08",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T19:34:10.122918918+08:00"
+    },
+    {
+      "task_id": "task5",
+      "task_name": "实现 REST API 和 WebSocket 服务",
+      "task_file": "task5.md",
+      "status": "success",
+      "dependencies": [
+        "task1",
+        "task2",
+        "task3",
+        "task4"
+      ],
+      "attempts": 0,
+      "commit_hash": "907360e34274517e95436f1eebf313d71472e063",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T20:13:26.861244292+08:00"
+    },
+    {
+      "task_id": "task6",
+      "task_name": "实现数据清理和定时任务",
+      "task_file": "task6.md",
+      "status": "success",
+      "dependencies": [
+        "task1",
+        "task5"
+      ],
+      "attempts": 0,
+      "commit_hash": "4309613bd2f0eb7c31882ec71f824d82f6bde3c8",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T20:45:18.457874956+08:00"
+    },
+    {
+      "task_id": "task7",
+      "task_name": "实现前端基础框架和布局",
+      "task_file": "task7.md",
+      "status": "success",
+      "dependencies": [
+        "task5"
+      ],
+      "attempts": 0,
+      "commit_hash": "ce8c2100c8f929185bce5d3e921edf1aa2894ec2",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T21:23:27.2275884+08:00"
+    },
+    {
+      "task_id": "task8",
+      "task_name": "实现前端 Dashboard 和图表组件",
+      "task_file": "task8.md",
+      "status": "success",
+      "dependencies": [
+        "task7"
+      ],
+      "attempts": 0,
+      "commit_hash": "d72b2ba00df7c7e2ba98cb984dc453e310c9869a",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T21:49:16.93169382+08:00"
+    },
+    {
+      "task_id": "task9",
+      "task_name": "实现前端事件列表和诊断展示",
+      "task_file": "task9.md",
+      "status": "success",
+      "dependencies": [
+        "task7"
+      ],
+      "attempts": 0,
+      "commit_hash": "1eb45c36740cb61ae46493b7a5eec13742252c12",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T22:32:47.950161701+08:00"
+    },
+    {
+      "task_id": "task10",
+      "task_name": "实现 Docker 部署和前端嵌入",
+      "status": "failed",
+      "dependencies": [
+        "task5",
+        "task6",
+        "task7",
+        "task8",
+        "task9"
+      ],
+      "attempts": 0,
+      "error": "task failed after 5 attempts: test did not pass: Dockerfile does not exist at /home/ant/code/java/jifa/.rick/gc-analyzer/Dockerfile; docker-compose.yml does not exist at /home/ant/code/java/jifa/.rick/gc-analyzer/docker-compose.yml",
+      "created_at": "2026-04-02T17:55:15.692134514+08:00",
+      "updated_at": "2026-04-02T23:09:46.222909301+08:00"
+    }
+  ]
+}

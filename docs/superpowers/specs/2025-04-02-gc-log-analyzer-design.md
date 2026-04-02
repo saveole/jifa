@@ -6,20 +6,61 @@
 
 ## Overview
 
-A Go-based GC log analyzer for monitoring and analyzing G1 GC logs from Java applications. The system provides real-time incremental log monitoring, statistical analysis, and diagnostic capabilities through a web interface.
+A Go-based GC log analyzer for monitoring and analyzing G1 GC logs from Java applications. This is a **lightweight monitoring tool** that coexists with the existing Jifa Java implementation, focusing on real-time monitoring scenarios while Jifa handles comprehensive offline analysis.
+
+**Key Features:**
+- Real-time incremental log monitoring (tail -f style)
+- Historical file upload and analysis
+- Statistical analysis and visualization
+- Problem diagnosis with suggestions aligned with Jifa
+
+## Test Data
+
+Production GC logs available in `docs/data/`:
+
+| File | Size | Lines | GC Events | Event Types |
+|------|------|-------|-----------|-------------|
+| `p1_gc.log` | 5.5MB | 55,132 | 3,726 | Young (Normal), Young (Concurrent Start), Remark, Cleanup |
+| `p1_gc.log.3` | 20MB | 211,001 | 14,403 | Young (Normal), Young (Mixed), Young (Prepare Mixed), Remark, Cleanup |
+
+**Environment:**
+- JDK: 17.0.7+7
+- GC: G1 GC
+- Heap: 2868M max, 2M regions
+- Workers: 2 parallel, 1 concurrent
+
+**Coverage:**
+- Regular Young GC (G1 Evacuation Pause)
+- Mixed GC (G1 Evacuation Pause)
+- Concurrent Start Young GC (Metadata GC Threshold)
+- G1 Remark/Cleanup phases
+- Concurrent marking operations
+- String Deduplication events
 
 ## Requirements Summary
 
 | Aspect | Requirement |
 |--------|-------------|
 | GC Type | G1 GC only |
-| JDK Version | JDK 11+ (unified logging format) |
+| JDK Version | **JDK 17+** (unified logging format, no JDK 8 support) |
 | Scale | 1-5 applications |
 | Access | Web interface |
-| Processing | Web input path → incremental monitoring (tail -f style) |
-| Features | Basic statistics, timeline charts, memory analysis, problem diagnosis |
-| Storage | MongoDB (existing instance) |
+| Processing | Real-time incremental monitoring (tail -f style) + **historical file analysis** |
+| Features | Basic statistics, timeline charts, memory analysis, **full problem diagnosis** |
+| Storage | MongoDB (existing instance, **14-day auto cleanup**) |
 | Deployment | Docker with volume-mounted GC logs |
+| **Project Type** | **Lightweight monitoring tool** (coexists with Jifa Java implementation) |
+
+## Design Decisions (Confirmed 2026-04-02)
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Project scope | **Independent repository** | Lightweight monitoring tool, coexists with Jifa Java implementation |
+| JDK support | **JDK 17+ only** | JDK 8 still uses old logging format, not in scope |
+| Diagnosis types | **Align with Jifa AbnormalType** | LONG_YOUNG_GC_PAUSE, FREQUENT_YOUNG_GC, HEAP_MEMORY_FULL_GC, METASPACE_FULL_GC, OUT_OF_MEMORY, LONG_G1_REMARK, SYSTEM_GC |
+| Data retention | **14 days auto cleanup** | Background task runs daily at 2 AM |
+| Frontend location | **gc-analyzer/frontend/** | Independent Vue 3 app, copy components from Jifa |
+| Database | **MongoDB** | Existing instance available, good fit for time-series event data |
 
 ## Architecture
 
@@ -208,21 +249,46 @@ db.gc_events.createIndex({ "file_id": 1, "event_type": 1 })
 
     "issues": [
         {
-            "type": "LONG_PAUSE",
-            "severity": "warning",
+            // Aligned with Jifa AbnormalType
+            "type": "LONG_YOUNG_GC_PAUSE",  // or: FREQUENT_YOUNG_GC, HEAP_MEMORY_FULL_GC, etc.
+            "severity": "warning",          // critical | warning | info
             "description": "Detected multiple GC pauses exceeding 100ms",
             "event_gcids": [123, 456, 789],
-            "suggestion": {
-                "type": "INCREASE_HEAP",
-                "description": "Consider increasing heap size or tuning G1 region size"
-            }
+            "time_ranges": [                // Time ranges for the issue
+                {"start": 12345.0, "end": 12645.0}
+            ],
+            "suggestions": [                // List of suggestions (aligned with Jifa)
+                {
+                    "type": "INCREASE_HEAP",
+                    "description": "Consider increasing heap size or tuning G1 region size"
+                }
+            ]
         }
     ],
 
-    "health_score": 75,
-    "created_at": ISODate("...")
+    "most_serious_problem": {           // Most serious issue summary (aligned with Jifa)
+        "type": "LONG_YOUNG_GC_PAUSE",
+        "time_ranges": [{"start": 12345.0, "end": 12645.0}],
+        "suggestions": [...]
+    },
+
+    "health_score": 75,                 // 0-100, based on diagnosis results
+    "created_at": ISODate("..."),
+    "updated_at": ISODate("...")
 }
 ```
+
+#### Supported Diagnosis Types (Aligned with Jifa AbnormalType)
+
+| Type | Description | Detection Criteria |
+|------|-------------|-------------------|
+| `LONG_YOUNG_GC_PAUSE` | Young GC pause too long | pause > threshold (default 100ms) |
+| `LONG_G1_REMARK` | G1 Remark phase too long | remark pause > threshold |
+| `FREQUENT_YOUNG_GC` | Young GC too frequent | interval < threshold (default 500ms) |
+| `HEAP_MEMORY_FULL_GC` | Full GC caused by heap pressure | Full GC with heap trigger |
+| `METASPACE_FULL_GC` | Full GC caused by metaspace | Full GC with metaspace trigger |
+| `OUT_OF_MEMORY` | OOM event detected | OOM in log |
+| `SYSTEM_GC` | System.gc() called | Explicit System.gc trigger |
 
 ## Incremental Log Monitoring
 
@@ -368,18 +434,25 @@ func (p *Parser) ParseLine(line string) *GCEvent {
 ```
 /api/v1
 ├── /files                    # File/monitoring session management
-│   ├── POST   /              # Add monitoring file
-│   ├── GET    /              # List all monitoring files
+│   ├── POST   /              # Add monitoring file (path-based, real-time)
+│   ├── POST   /upload        # Upload historical file for analysis
+│   ├── GET    /              # List all files
 │   ├── GET    /:id           # Get file details
-│   ├── DELETE /:id           # Stop and remove monitoring
-│   ├── POST   /:id/pause     # Pause monitoring
-│   └── POST   /:id/resume    # Resume monitoring
+│   ├── DELETE /:id           # Stop and remove file/monitoring
+│   ├── POST   /:id/pause     # Pause monitoring (real-time only)
+│   └── POST   /:id/resume    # Resume monitoring (real-time only)
+│
+├── /parse                    # Parsing control
+│   ├── GET    /:file_id/progress   # Get parsing progress
+│   │   ?include_stats=true         # Include partial statistics
+│   └── POST   /:file_id/cancel     # Cancel ongoing parsing
 │
 ├── /events                   # GC events query
 │   ├── GET    /              # Query events list
 │   │   ?file_id=xxx
 │   │   &start_time=xxx
 │   │   &end_time=xxx
+│   │   &event_type=xxx
 │   │   &page=1&size=100
 │   └── GET    /stream        # WebSocket real-time event stream
 │
@@ -395,6 +468,45 @@ func (p *Parser) ParseLine(line string) *GCEvent {
 │
 └── /health                   # Health check
     └── GET    /              # Service status
+```
+
+### File Upload API (Historical Analysis)
+
+```
+POST /api/v1/files/upload
+Content-Type: multipart/form-data
+
+Request:
+- file: GC log file
+
+Response:
+{
+    "id": "678a1b2c...",
+    "name": "gc.log.2024-01-15",
+    "size": 52428800,
+    "status": "parsing",     // parsing | completed | failed
+    "parse_progress": {
+        "total_bytes": 52428800,
+        "parsed_bytes": 0,
+        "percentage": 0,
+        "events_parsed": 0
+    }
+}
+
+GET /api/v1/parse/:file_id/progress
+
+Response:
+{
+    "status": "parsing",
+    "progress": {
+        "total_bytes": 52428800,
+        "parsed_bytes": 31457280,
+        "percentage": 60,
+        "events_parsed": 850,
+        "elapsed_seconds": 3.2,
+        "estimated_remaining_seconds": 2.1
+    }
+}
 ```
 
 ### WebSocket Real-time Events
@@ -441,6 +553,20 @@ Server -> Client (on statistics update):
 | HTTP | Axios | Standard choice |
 | Real-time | WebSocket | Incremental event push |
 | Build | Vite | Fast, Vue 3 standard |
+
+### Component Reuse from Jifa
+
+The following components will be copied and adapted from Jifa (`frontend/src/components/gclog/`):
+
+| Jifa Component | Target Component | Notes |
+|----------------|------------------|-------|
+| `TimeGraph.vue` | `GCTimelineChart.vue` | Timeline visualization |
+| `Pause.vue` | `PauseDistribution.vue` | Pause time distribution |
+| `MemoryStats.vue` | `MemoryTrend.vue` | Memory trend chart |
+| `Diagnosis.vue` | `DiagnosisPanel.vue` | Diagnosis results display |
+| `EventView.vue` | `GCEventsTable.vue` | Event list table |
+| `Overview.vue` | `StatCards.vue` | Overview statistics cards |
+| `utils.ts` | `gc-utils.ts` | Utility functions |
 
 ### Page Structure
 
@@ -598,22 +724,48 @@ docker run -d \
 ## Project Structure
 
 ```
-gc-analyzer/
+gc-analyzer/                    # Independent repository
 ├── cmd/
 │   └── server/
-│       └── main.go
+│       └── main.go            # Entry point
 ├── internal/
 │   ├── api/
+│   │   ├── handler/           # HTTP handlers
+│   │   ├── middleware/        # Gin middleware
+│   │   └── websocket/         # WebSocket handling
 │   ├── parser/
+│   │   ├── g1.go              # G1 GC parser
+│   │   ├── linetype.go        # Line type identification
+│   │   └── state.go           # Parser state machine
 │   ├── watcher/
+│   │   ├── file_watcher.go    # fsnotify integration
+│   │   └── tail.go            # Incremental read
 │   ├── service/
+│   │   ├── file_service.go    # File management
+│   │   ├── event_service.go   # Event queries
+│   │   └── parse_service.go   # Parsing orchestration
+│   ├── diagnose/
+│   │   ├── rules.go           # Diagnosis rules
+│   │   └── suggester.go       # Suggestion generation
 │   ├── model/
+│   │   ├── file.go
+│   │   ├── event.go
+│   │   ├── statistics.go
+│   │   └── diagnosis.go
 │   ├── store/
-│   └── diagnose/
+│   │   ├── mongodb.go         # MongoDB client
+│   │   └── repository/        # Data access layer
+│   └── config/
+│       └── config.go          # Configuration
 ├── pkg/
-│   └── timeline/
+│   └── timeline/              # Timeline utilities (shared)
 ├── frontend/
 │   ├── src/
+│   │   ├── components/
+│   │   ├── views/
+│   │   ├── api/
+│   │   ├── stores/
+│   │   └── composables/
 │   ├── package.json
 │   └── vite.config.ts
 ├── go.mod
@@ -632,13 +784,17 @@ gc-analyzer/
 | MongoDB writes | 10k events/second (batch insert) |
 | Memory usage | < 100MB (streaming processing) |
 
-## Next Steps
+## Implementation Tasks
 
-1. Create implementation plan via writing-plans skill
-2. Implement core components in order:
-   - Data models and MongoDB store
-   - GC log parser
-   - Log watcher
-   - REST API
-   - Frontend
-   - Docker deployment
+See task files in `.rick/jobs/job_1/plan/` for detailed implementation plan.
+
+### Task Summary
+
+| Phase | Tasks | Duration |
+|-------|-------|----------|
+| 1. Core Foundation | task1 (project init), task2 (parser) | 3 days |
+| 2. Backend Services | task3 (watcher), task4 (diagnosis), task5 (API), task6 (cleanup) | 5.5 days |
+| 3. Frontend | task7 (base), task8 (charts), task9 (events) | 4.5 days |
+| 4. Deployment | task10 (Docker) | 1 day |
+
+**Total Estimate: 10-12 days**
