@@ -137,6 +137,9 @@ type GCEvent struct {
 	// Raw log line for debugging
 	RawLine   string    `bson:"raw_line" json:"raw_line"`
 	CreatedAt time.Time `bson:"created_at" json:"created_at"`
+
+	// Internal parsing state
+	startTimeSet bool // Track if start time was explicitly set
 }
 
 // GCEventFilter represents filter options for querying events
@@ -159,7 +162,15 @@ func NewGCEvent(fileID primitive.ObjectID, gcid int) *GCEvent {
 		GCID:      gcid,
 		Memory:    make(map[string]*GCMemoryItem),
 		CreatedAt: time.Now(),
+		EventType: EventTypeUndefined,
+		Cause:     CauseUnknown,
 	}
+}
+
+// SetStartTime sets the start time of the event
+func (e *GCEvent) SetStartTime(startTime float64) {
+	e.StartTime = startTime
+	e.startTimeSet = true
 }
 
 // IsYoungGC returns true if this is a young GC event
