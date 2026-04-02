@@ -676,3 +676,144 @@ gc-analyzer/cmd/server/
 ├── POST /scheduler/start    # 启动调度器
 └── POST /scheduler/stop     # 停止调度器
 ```
+
+## task7: 实现前端基础框架和布局
+
+**分析过程 (Analysis)**:
+- 阅读了 design document `docs/superpowers/specs/2025-04-02-gc-log-analyzer-design.md`，了解了前端架构设计
+- 分析了现有的 Vue 3 前端代码，发现大部分结构已经存在
+- 发现存在多个 TypeScript 类型错误需要修复：
+  - File 类型冲突（TypeScript native File vs 自定义 File type）
+  - WebSocket ping 消息类型缺失
+  - formatBytes 函数未导入
+  - 多个未使用的变量/导入
+- 确认了需要完成的关键功能：布局组件、API 层、WebSocket 连接管理、Pinia stores
+
+**实现步骤 (Implementation)**:
+1. 修复 vite.config.ts：
+   - 将 minify 从 'terser' 改为 'esbuild'（terser 未安装）
+
+2. 修复类型冲突问题：
+   - 在 api/files.ts 中将 File 重命名为 GCFile
+   - 使用 globalThis.File 作为上传函数的参数类型
+   - 在 stores/files.ts 中更新 uploadFile 参数类型
+   - 在 views/Files.vue 中更新函数参数类型
+
+3. 修复 WebSocket 类型：
+   - 在 types/index.ts 中添加 'ping' 到 MessageType 枚举
+
+4. 修复缺失的导入：
+   - 在 views/Events.vue 中添加 formatBytes 导入
+
+5. 清理未使用的导入和变量：
+   - App.vue: 移除未使用的 computed
+   - AppHeader.vue: 移除未使用的 computed
+   - AppSidebar.vue: 移除未使用的 ElIconTimer、activeFiles、props 变量
+   - Dashboard.vue: 移除未使用的 totalSize
+   - Events.vue: 移除未使用的 totalPages
+   - FileDetail.vue: 移除未使用的 ConnectionStatus、File 导入
+   - statistics.ts: 移除未使用的 Issue 导入
+
+**遇到的问题 (Issues)**:
+1. 构建失败 - terser 未安装
+   - 原因：vite.config.ts 使用 minify: 'terser' 但 terser 未安装
+   - 解决：改为使用 minify: 'esbuild'（Vite 默认）
+
+2. TypeScript 类型错误 - File 类型冲突
+   - 原因：自定义的 File 类型与浏览器原生 File 类型冲突
+   - 解决：将自定义类型重命名为 GCFile，使用 globalThis.File 引用原生类型
+
+3. TypeScript 类型错误 - WebSocket ping 类型
+   - 原因：'ping' 未包含在 MessageType 枚举中
+   - 解决：在 types/index.ts 中添加 'ping' 类型
+
+**验证结果 (Verification)**:
+- 测试命令：`npm run type-check`
+- 测试输出：
+  ```
+  > gc-analyzer-frontend@0.1.0 type-check
+  > vue-tsc --noEmit
+  ```
+- 结论：✅ 通过（无错误输出）
+
+- 测试命令：`npm run build`
+- 测试输出：
+  ```
+  vite v5.4.21 building for production...
+  ✓ 1724 modules transformed.
+  ✓ built in 3.13s
+
+  dist/index.html                           0.63 kB
+  dist/assets/Dashboard-DyzeeYoX.css        3.62 kB
+  dist/assets/Events-DtvbtWdp.css           8.01 kB
+  dist/assets/Files-BlslekYx.css           18.85 kB
+  dist/assets/FileDetail-BYigzH2K.css      22.16 kB
+  dist/assets/index-Da3lMsmq.css          359.65 kB
+  dist/assets/Dashboard-fvP7hCFD.js         4.29 kB
+  dist/assets/Events-n_WQYPoF.js            6.38 kB
+  dist/assets/Files-DJn7x8vj.js             6.55 kB
+  dist/assets/FileDetail-CTZspN8U.js       11.65 kB
+  dist/assets/index-DwGKkFYD.js            48.24 kB
+  dist/assets/vue-vendor-BQW4uokf.js      109.47 kB
+  dist/assets/element-plus-BB1e79KF.js  1,051.99 kB
+  ```
+- 结论：✅ 通过
+
+- 测试命令：`npm run dev`（开发服务器启动测试）
+- 测试输出：
+  ```
+  VITE v5.4.21  ready in 191 ms
+  ➜  Local:   http://localhost:3000/
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/frontend/
+├── vite.config.ts                    - Vite 配置（修复 minify）
+├── src/
+│   ├── api/
+│   │   ├── client.ts                 - Axios 实例、错误处理、工具函数
+│   │   ├── files.ts                  - 文件 API（修复类型冲突）
+│   │   ├── events.ts                 - 事件 API
+│   │   ├── statistics.ts             - 统计和诊断 API
+│   │   └── index.ts                  - API 导出
+│   ├── components/layout/
+│   │   ├── AppHeader.vue             - 头部组件（修复未使用导入）
+│   │   └── AppSidebar.vue            - 侧边栏组件（修复未使用变量）
+│   ├── composables/
+│   │   └── useWebSocket.ts           - WebSocket 连接管理
+│   ├── stores/
+│   │   ├── files.ts                  - 文件 store（修复类型）
+│   │   ├── events.ts                 - 事件 store
+│   │   ├── statistics.ts             - 统计 store（修复未使用导入）
+│   │   └── index.ts                  - Store 导出
+│   ├── types/
+│   │   └── index.ts                  - TypeScript 类型定义（添加 ping 类型）
+│   ├── views/
+│   │   ├── Dashboard.vue             - 仪表盘视图（修复未使用变量）
+│   │   ├── Files.vue                 - 文件列表视图（修复类型）
+│   │   ├── FileDetail.vue            - 文件详情视图（修复未使用导入）
+│   │   └── Events.vue                - 事件列表视图（添加缺失导入）
+│   ├── router/index.ts               - Vue Router 配置
+│   ├── styles/main.scss              - 全局样式
+│   ├── App.vue                       - 根组件（修复未使用导入）
+│   ├── main.ts                       - 应用入口
+│   └── env.d.ts                      - 环境变量类型
+├── index.html                        - HTML 入口
+├── package.json                      - 依赖配置
+├── tsconfig.json                     - TypeScript 配置
+└── tsconfig.node.json                - Node TypeScript 配置
+```
+
+**功能完成情况**:
+| 功能 | 状态 | 说明 |
+|------|------|------|
+| Vue 3 + Vite 项目初始化 | ✅ | 已配置，构建通过 |
+| Element Plus UI 框架 | ✅ | 全局注册，自动导入 |
+| 基础布局组件 | ✅ | AppHeader, AppSidebar, Dashboard |
+| API 封装层 | ✅ | Axios 实例、错误处理、请求拦截 |
+| WebSocket 连接管理 | ✅ | 连接、重连、心跳、断线处理 |
+| Pinia Store | ✅ | files, events, statistics stores |
+| 响应式布局 | ✅ | 侧边栏折叠、主题切换 |
+| 路由配置 | ✅ | Dashboard, Files, FileDetail, Events |
