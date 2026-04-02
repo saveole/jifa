@@ -315,3 +315,143 @@ gc-analyzer/internal/watcher/
 └── filereader.go     - FileReader 和 FileLoader 实现
 ```
 
+## task4: 实现统计计算和诊断引擎
+
+**分析过程 (Analysis)**:
+- 阅读了 design document 中关于统计分析和诊断的设计，了解了需要实现的功能
+- 分析了 Jifa 现有的 GlobalDiagnoser.java、AbnormalType.java、DefaultSuggestionGenerator.java
+- 确认了需要实现的诊断类型（与 Jifa AbnormalType 对齐）：
+  - LONG_YOUNG_GC_PAUSE - Young GC 暂停过长
+  - LONG_G1_REMARK - G1 Remark 阶段过长
+  - FREQUENT_YOUNG_GC - Young GC 频率过高
+  - HEAP_MEMORY_FULL_GC - 堆内存触发的 Full GC
+  - METASPACE_FULL_GC - Metaspace 触发的 Full GC
+  - SYSTEM_GC - System.gc() 调用
+- 确认了诊断优先级顺序（从高到低）：OUT_OF_MEMORY > ALLOCATION_STALL > METASPACE_FULL_GC > HEAP_MEMORY_FULL_GC > FREQUENT_YOUNG_GC > LONG_YOUNG_GC_PAUSE > SYSTEM_GC > LONG_G1_REMARK
+- 选择使用 TDD 方式实现，先写测试再实现功能
+
+**实现步骤 (Implementation)**:
+1. 实现统计计算器 (`internal/service/stats_calculator.go`)：
+   - StatsCalculator 结构体：支持增量添加事件
+   - GetPauseStatistics: 计算暂停统计（P50, P90, P99, P999, 平均值，最大值）
+   - GetThroughput: 计算应用吞吐量（非 GC 时间占比）
+   - GetMemoryStatistics: 计算内存统计（堆、年轻代、老年代、元空间）
+   - GetPhaseStatistics: 计算 GC 阶段统计
+   - GetObjectStatistics: 计算对象统计（晋升率、分配率）
+   - percentile 函数：使用线性插值计算百分位数
+
+2. 实现全局诊断器 (`internal/diagnose/diagnoser.go`)：
+   - GlobalDiagnoser 结构体：支持配置阈值和增量事件
+   - DiagnoserConfig: 可配置阈值（长暂停阈值、频繁 GC 间隔阈值）
+   - detectLongYoungGCPause: 检测 LONG_YOUNG_GC_PAUSE 问题
+   - detectLongG1Remark: 检测 LONG_G1_REMARK 问题
+   - detectFrequentYoungGC: 检测 FREQUENT_YOUNG_GC 问题
+   - detectFullGC: 检测 Full GC 相关问题（METASPACE_FULL_GC, HEAP_MEMORY_FULL_GC, SYSTEM_GC）
+   - 建议生成：为每种问题类型生成调优建议
+
+3. 创建统计计算器测试 (`internal/service/stats_calculator_test.go`)：
+   - TestPauseStatistics - 测试暂停统计计算
+   - TestPercentileCalculation - 测试百分位数计算
+   - TestThroughputCalculation - 测试吞吐量计算
+   - TestMemoryStatistics - 测试内存统计
+   - TestPhaseStatistics - 测试阶段统计
+   - TestObjectStatistics - 测试对象统计
+   - TestIncrementalUpdate - 测试增量更新
+   - TestEmptyEvents - 测试空事件处理
+   - BenchmarkPauseStatistics - 性能基准测试
+
+4. 创建诊断器测试 (`internal/diagnose/diagnoser_test.go`)：
+   - TestLongYoungGCPause - 测试长暂停检测
+   - TestLongG1Remark - 测试 G1 Remark 检测
+   - TestFrequentYoungGC - 测试频繁 GC 检测
+   - TestFullGCCauses - 测试 Full GC 原因分类
+   - TestHealthScore - 测试健康分数计算
+   - TestMostSeriousProblem - 测试最严重问题识别
+   - TestSuggestions - 测试建议生成
+   - TestIncrementalDiagnosis - 测试增量诊断
+
+5. 创建集成测试 (`internal/diagnose/diagnoser_integration_test.go`)：
+   - TestDiagnosisWithRealGCLog - 使用真实 GC 日志测试诊断
+   - TestDiagnosisWithMixedGCLog - 使用 Mixed GC 日志测试
+   - TestStatisticsWithRealGCLog - 使用真实日志测试统计
+   - TestDiagnosisMatchesJifa - 验证与 Jifa 诊断结果一致性
+
+**遇到的问题 (Issues)**:
+1. TestObjectStatistics 测试失败 - 分配率计算错误
+   - 原因：测试期望值计算错误，未考虑时间单位
+   - 解决：修正测试期望值，100MB / 2000ms = 51.2KB/ms
+
+2. TestMostSeriousProblem 测试失败 - 预期 SYSTEM_GC 但得到 LONG_YOUNG_GC_PAUSE
+   - 原因：测试期望与 Jifa 优先级顺序不符，LONG_YOUNG_GC_PAUSE 优先级高于 SYSTEM_GC
+   - 解决：修正测试期望，使用正确的优先级顺序
+
+**验证结果 (Verification)**:
+- 测试命令：`go test -v ./internal/service/ ./internal/diagnose/`
+- 测试输出：
+  ```
+  === RUN   TestPauseStatistics
+  --- PASS: TestPauseStatistics (0.00s)
+  === RUN   TestPercentileCalculation
+  --- PASS: TestPercentileCalculation (0.00s)
+  === RUN   TestThroughputCalculation
+  --- PASS: TestThroughputCalculation (0.00s)
+  === RUN   TestMemoryStatistics
+  --- PASS: TestMemoryStatistics (0.00s)
+  === RUN   TestPhaseStatistics
+  --- PASS: TestPhaseStatistics (0.00s)
+  === RUN   TestObjectStatistics
+  --- PASS: TestObjectStatistics (0.00s)
+  === RUN   TestIncrementalUpdate
+  --- PASS: TestIncrementalUpdate (0.00s)
+  === RUN   TestEmptyEvents
+  --- PASS: TestEmptyEvents (0.00s)
+  PASS
+  ok      gc-analyzer/internal/service    0.002s
+
+  === RUN   TestLongYoungGCPause
+  --- PASS: TestLongYoungGCPause (0.00s)
+  === RUN   TestLongG1Remark
+  --- PASS: TestLongG1Remark (0.00s)
+  === RUN   TestFrequentYoungGC
+  --- PASS: TestFrequentYoungGC (0.00s)
+  === RUN   TestFullGCCauses
+  --- PASS: TestFullGCCauses (0.00s)
+  === RUN   TestHealthScore
+  --- PASS: TestHealthScore (0.00s)
+  === RUN   TestMostSeriousProblem
+  --- PASS: TestMostSeriousProblem (0.00s)
+  === RUN   TestSuggestions
+  --- PASS: TestSuggestions (0.00s)
+  === RUN   TestIncrementalDiagnosis
+  --- PASS: TestIncrementalDiagnosis (0.00s)
+  === RUN   TestDiagnosisWithRealGCLog
+  diagnoser_integration_test.go:33: Parsed 4165 events from ../../../docs/data/p1_gc.log
+  diagnoser_integration_test.go:43: Detected 2 issues
+  diagnoser_integration_test.go:45:   - LONG_YOUNG_GC_PAUSE: Detected GC pauses exceeding threshold (severity: warning, events: 153)
+  diagnoser_integration_test.go:45:   - LONG_G1_REMARK: Detected long G1 Remark pauses exceeding threshold (severity: warning, events: 1)
+  diagnoser_integration_test.go:52: Health score: 80
+  --- PASS: TestDiagnosisWithRealGCLog (0.24s)
+  === RUN   TestDiagnosisWithMixedGCLog
+  diagnoser_integration_test.go:78: Parsed 16308 events from ../../../docs/data/p1_gc.log.3
+  diagnoser_integration_test.go:91: Mixed GC events: 1967, Young GC events: 8644
+  diagnoser_integration_test.go:97: Health score: 80
+  --- PASS: TestDiagnosisWithMixedGCLog (0.82s)
+  === RUN   TestDiagnosisMatchesJifa
+  --- PASS: TestDiagnosisMatchesJifa (0.00s)
+  PASS
+  ok      gc-analyzer/internal/diagnose   1.317s
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/internal/service/
+├── stats_calculator.go      - 统计计算器实现
+└── stats_calculator_test.go - 统计计算器测试
+
+gc-analyzer/internal/diagnose/
+├── diagnoser.go                    - 全局诊断器实现
+├── diagnoser_test.go               - 诊断器单元测试
+└── diagnoser_integration_test.go   - 集成测试（使用真实 GC 日志）
+```
+

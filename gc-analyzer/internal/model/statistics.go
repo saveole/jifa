@@ -47,10 +47,10 @@ type PhaseStatistics struct {
 // MemoryStatisticsItem represents memory statistics for a specific area
 // Aligned with Jifa MemoryStatisticsItem
 type MemoryStatisticsItem struct {
-	CapacityAvg       int64 `bson:"capacity_avg" json:"capacity_avg"`             // in KB
-	UsedMax           int64 `bson:"used_max" json:"used_max"`                     // in KB
-	UsedAvgAfterFull  int64 `bson:"used_avg_after_full_gc" json:"used_avg_after_full_gc"` // in KB
-	UsedAvgAfterOld   int64 `bson:"used_avg_after_old_gc" json:"used_avg_after_old_gc"`   // in KB
+	CapacityAvg      int64 `bson:"capacity_avg" json:"capacity_avg"`                       // in KB
+	UsedMax          int64 `bson:"used_max" json:"used_max"`                               // in KB
+	UsedAvgAfterFull int64 `bson:"used_avg_after_full_gc" json:"used_avg_after_full_gc"`   // in KB
+	UsedAvgAfterOld  int64 `bson:"used_avg_after_old_gc" json:"used_avg_after_old_gc"`     // in KB
 }
 
 // MemoryStatistics represents memory statistics for all areas
