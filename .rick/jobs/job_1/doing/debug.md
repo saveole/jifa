@@ -455,3 +455,110 @@ gc-analyzer/internal/diagnose/
 └── diagnoser_integration_test.go   - 集成测试（使用真实 GC 日志）
 ```
 
+## task5: 实现 REST API 和 WebSocket 服务
+
+**分析过程 (Analysis)**:
+- 阅读了 design document 中关于 API 层的设计，了解了需要实现的 REST API 和 WebSocket 端点
+- 分析了需要实现的 API 类型：
+  - 文件管理 API（增删改查、暂停/恢复监控、上传、解析）
+  - 事件查询 API（分页、时间范围过滤、类型过滤）
+  - 统计 API（获取统计、重新计算）
+  - 诊断 API（获取诊断、运行诊断）
+  - 健康检查 API（health、ready、live、metrics）
+  - WebSocket 实时推送（新事件、统计更新、进度更新）
+- 确认了需要使用 Gin 框架实现 REST API，gorilla/websocket 实现 WebSocket
+- 确认了已有的 service 层和 store 层可以直接复用
+
+**实现步骤 (Implementation)**:
+1. 创建 WebSocket 实现 (`internal/api/websocket/`)：
+   - message.go: 定义消息类型（订阅/取消订阅、事件推送、统计推送等）
+   - client.go: WebSocket 客户端连接管理
+   - hub.go: WebSocket Hub 管理所有连接和广播消息
+
+2. 创建 API handlers (`internal/api/handler/`)：
+   - types.go: 通用响应类型（ErrorResponse、PaginationQuery）
+   - file_handler.go: 文件管理 API（ListFiles、GetFile、CreateFile、UploadFile、DeleteFile、PauseFile、ResumeFile、ParseFile、GetParseProgress、CancelParse）
+   - event_handler.go: 事件查询 API（ListEvents、GetEvent、GetLatestEvent、CountEvents、GetLongPauseEvents）
+   - stats_handler.go: 统计 API（GetStatistics、CalculateStatistics）
+   - diagnosis_handler.go: 诊断 API（GetDiagnosis、RunDiagnosis）
+   - health_handler.go: 健康检查 API（Health、Ready、Live、Metrics）
+
+3. 创建中间件 (`internal/api/middleware/`)：
+   - cors.go: CORS 跨域支持中间件
+   - logging.go: 请求日志中间件
+
+4. 更新 main.go (`cmd/server/main.go`)：
+   - 初始化 MongoDB store
+   - 初始化所有 services（FileService、EventService、ParseService）
+   - 初始化所有 handlers
+   - 初始化 WebSocket Hub
+   - 配置 Gin 路由（所有 API 端点）
+   - 配置优雅关闭
+
+5. 修复服务层文件以匹配 parser/watcher API：
+   - parse_service.go: 更新解析逻辑使用正确的 G1Parser API（需要 fileID 参数）
+   - file_service.go: 更新 LogWatcher 创建方式（filePath、events channel 作为参数）
+
+6. 添加 Ping 方法到 MongoDB store 用于健康检查
+
+**遇到的问题 (Issues)**:
+1. 编译错误 - parser.NewG1Parser 缺少 fileID 参数
+   - 原因：G1Parser 构造函数需要 fileID
+   - 解决：更新 parse_service.go 传递 fileID 参数
+
+2. 编译错误 - watcher.NewLogWatcher 参数不匹配
+   - 原因：LogWatcher 构造函数需要 (filePath string, events chan string, opts...)
+   - 解决：更新 file_service.go 传递正确的参数
+
+3. 诊断 handler 使用了错误的类型
+   - 原因：diagnose 包直接使用 model.GCEvent，不需要类型转换
+   - 解决：简化 diagnosis_handler.go，直接调用 diagnoser.Diagnose()
+
+**验证结果 (Verification)**:
+- 测试命令：`go mod tidy && go build ./...`
+- 测试输出：
+  ```
+  (build completed with no errors)
+  ```
+- 结论：✅ 通过
+
+- 测试命令：`go test -v ./...`
+- 测试输出：
+  ```
+  === RUN   TestDiagnosisWithRealGCLog
+  --- PASS: TestDiagnosisWithRealGCLog (0.21s)
+  === RUN   TestDiagnosisWithMixedGCLog
+  --- PASS: TestDiagnosisWithMixedGCLog (0.72s)
+  === RUN   TestStatisticsWithRealGCLog
+  --- PASS: TestStatisticsWithRealGCLog (0.21s)
+  ... (all 30+ tests pass)
+  PASS
+  ok      gc-analyzer/internal/diagnose   1.151s
+  ok      gc-analyzer/internal/parser     0.790s
+  ok      gc-analyzer/internal/service    0.002s
+  ok      gc-analyzer/internal/watcher    4.284s
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/internal/api/
+├── handler/
+│   ├── types.go              - 通用响应类型
+│   ├── file_handler.go       - 文件管理 API
+│   ├── event_handler.go      - 事件查询 API
+│   ├── stats_handler.go      - 统计 API
+│   ├── diagnosis_handler.go  - 诊断 API
+│   └── health_handler.go     - 健康检查 API
+├── middleware/
+│   ├── cors.go               - CORS 中间件
+│   └── logging.go            - 日志中间件
+└── websocket/
+    ├── message.go            - WebSocket 消息类型
+    ├── client.go             - WebSocket 客户端
+    └── hub.go                - WebSocket Hub
+
+gc-analyzer/cmd/server/
+└── main.go                   - 服务入口点（Gin 路由配置）
+```
+
