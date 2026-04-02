@@ -817,3 +817,124 @@ gc-analyzer/frontend/
 | Pinia Store | ✅ | files, events, statistics stores |
 | 响应式布局 | ✅ | 侧边栏折叠、主题切换 |
 | 路由配置 | ✅ | Dashboard, Files, FileDetail, Events |
+
+## task8: 实现前端 Dashboard 和图表组件
+
+**分析过程 (Analysis)**:
+- 阅读了 design document `docs/superpowers/specs/2025-04-02-gc-log-analyzer-design.md`，了解了前端图表组件的设计要求
+- 分析了 Jifa 现有的 TimeGraph.vue 和 Pause.vue 组件，了解了图表实现模式
+- 确认了需要实现的图表类型：
+  - Overview Cards (Throughput, GC Count, Avg Pause, Health Score)
+  - GC Timeline Chart (scatter plot showing GC events over time)
+  - Pause Distribution Chart (bar chart showing pause time distribution)
+  - Memory Trend Chart (line chart showing heap/old/young generation memory over time)
+- 确认了需要支持实时数据更新（WebSocket 触发图表刷新）
+- 选择使用 ECharts 作为图表库（与 Jifa 保持一致）
+- 选择创建可复用的图表组件，支持 props 传入数据和 loading 状态
+
+**实现步骤 (Implementation)**:
+1. 创建图表组件目录和工具函数：
+   - `src/components/charts/utils.ts` - 图表工具函数（颜色、格式化等）
+   - `src/composables/useChartUtils.ts` - 图表相关 composable（mock 数据生成、实时更新）
+
+2. 实现 OverviewCards 组件：
+   - 显示 Throughput（吞吐量）
+   - 显示 GC Count（GC 次数）
+   - 显示 Avg Pause（平均暂停时间）
+   - 显示 Health Score（健康分数）
+   - 支持 loading 状态
+
+3. 实现 GCTimelineChart 组件：
+   - 使用 ECharts scatter 图展示 GC 事件时间线
+   - 支持缩放和平移
+   - 支持点击事件（显示事件详情）
+   - 支持 legend 切换不同 GC 类型
+   - 支持 loading 状态
+
+4. 实现 PauseDistributionChart 组件：
+   - 使用 ECharts bar 图展示暂停时间分布
+   - 按 GC 类型分组
+   - 支持缩放
+   - 支持 loading 状态
+
+5. 实现 MemoryTrendChart 组件：
+   - 使用 ECharts line 图展示内存趋势
+   - 显示 Heap、Old Gen、Young Gen 三条线
+   - 支持 area 填充效果
+   - 支持 dataZoom 缩放
+   - 支持 loading 状态
+
+6. 更新 Dashboard.vue：
+   - 集成所有图表组件
+   - 添加 mock 数据开关（用于测试）
+   - 添加文件选择功能
+   - 集成 WebSocket 实时更新
+   - 响应式布局
+
+**遇到的问题 (Issues)**:
+1. TypeScript 类型错误 - GCTimelineChart.vue 中的 index 问题
+   - 原因：ECharts params.data 类型不明确
+   - 解决：将 params.data 显式转换为 [number, number, string] 类型
+
+2. TypeScript 类型错误 - MemoryTrendChart.vue 中的属性名错误
+   - 原因：使用了 `event.memory.you` 但正确属性是 `event.memory.young`
+   - 解决：修正为 `event.memory.young.usedAfter`
+
+3. TypeScript 类型错误 - MemoryTrendChart.vue 中的 maxYoungUsed 属性不存在
+   - 原因：MemoryStatistics 类型中没有 maxYoungUsed 字段
+   - 解决：改用 avgYoungUsed 字段
+
+4. Dashboard.vue 中 useFileRealTime 使用错误
+   - 原因：useFileRealTime 需要在 computed 中调用以响应 selectedFileId 变化
+   - 解决：将 useFileRealTime 放在 computed 中
+
+**验证结果 (Verification)**:
+- 测试命令：`npm run type-check`
+- 测试输出：
+  ```
+  > gc-analyzer-frontend@0.1.0 type-check
+  > vue-tsc --noEmit
+  ```
+- 结论：✅ 通过（无错误输出）
+
+- 测试命令：`npm run build`
+- 测试输出：
+  ```
+  vite v5.4.21 building for production...
+  ✓ 2297 modules transformed.
+  rendering chunks...
+  computing gzip size...
+  dist/index.html                           0.63 kB │ gzip:   0.36 kB
+  dist/assets/Dashboard-Bq6hvowy.css       11.05 kB │ gzip:   2.34 kB
+  dist/assets/Dashboard-DA3DdRUt.js        16.99 kB │ gzip:   6.18 kB
+  dist/assets/echarts-Bb6yjXMn.js       1,034.91 kB │ gzip: 343.41 kB
+  dist/assets/element-plus-BXOkdA8N.js  1,052.04 kB │ gzip: 331.47 kB
+  ✓ built in 4.31s
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/frontend/src/
+├── components/charts/
+│   ├── utils.ts                    - 图表工具函数
+│   ├── OverviewCards.vue           - 概览卡片组件
+│   ├── GCTimelineChart.vue         - GC 时间线图
+│   ├── PauseDistributionChart.vue  - 暂停分布图
+│   └── MemoryTrendChart.vue        - 内存趋势图
+├── composables/
+│   └── useChartUtils.ts            - 图表 composable（mock 数据、实时更新）
+└── views/
+    └── Dashboard.vue               - 仪表盘视图（集成所有图表组件）
+```
+
+**功能完成情况**:
+| 功能 | 状态 | 说明 |
+|------|------|------|
+| Overview Cards | ✅ | Throughput, GC Count, Avg Pause, Health Score |
+| GC Timeline Chart | ✅ | 散点图展示 GC 事件，支持缩放、点击事件 |
+| Pause Distribution Chart | ✅ | 柱状图展示暂停时间分布，按 GC 类型分组 |
+| Memory Trend Chart | ✅ | 折线图展示内存趋势，支持 dataZoom |
+| 实时数据更新 | ✅ | WebSocket 集成，支持 live 模式 |
+| Mock 数据 | ✅ | 用于测试，可切换 |
+| 响应式布局 | ✅ | 支持不同屏幕尺寸 |
