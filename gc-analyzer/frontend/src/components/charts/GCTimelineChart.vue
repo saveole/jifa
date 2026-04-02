@@ -8,11 +8,15 @@ interface Props {
   events: GCEvent[]
   loading?: boolean
   height?: string
+  highlightEventIds?: Set<string>
+  timeRange?: { start: number; end: number } | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
   height: '400px',
+  highlightEventIds: () => new Set(),
+  timeRange: null,
 })
 
 const chartRef = ref<HTMLDivElement>()
@@ -112,16 +116,62 @@ function updateChart() {
     maxTime = 1
   }
 
-  const series = eventTypes.map((type) => ({
+  // Apply custom time range if provided
+  if (props.timeRange) {
+    minTime = props.timeRange.start
+    maxTime = props.timeRange.end
+  }
+
+  const series: echarts.SeriesOption[] = eventTypes.map((type) => ({
     name: type,
-    type: 'scatter' as const,
+    type: 'scatter',
     symbolSize: (val: number[]) => Math.max(5, Math.min(20, val[1] / 5)),
     data: scatterData[type] || [],
     color: getGCTypeColor(type),
+    itemStyle: {
+      opacity: 0.8,
+    },
     emphasis: {
-      focus: 'series' as const,
+      focus: 'series',
+      itemStyle: {
+        opacity: 1,
+        shadowBlur: 10,
+        shadowColor: 'rgba(0, 0, 0, 0.3)',
+      },
     },
   }))
+
+  // Add highlighted events as a separate series
+  if (props.highlightEventIds && props.highlightEventIds.size > 0) {
+    const highlightedData: Array<[number, number, string]> = []
+    props.events.forEach((event) => {
+      if (props.highlightEventIds.has(event.id) || props.highlightEventIds.has(event.gcid.toString())) {
+        highlightedData.push([event.startTime, event.pause || event.duration, event.gcid.toString()])
+      }
+    })
+
+    if (highlightedData.length > 0) {
+      series.push({
+        name: 'Highlighted',
+        type: 'scatter',
+        symbolSize: (val: number[]) => Math.max(10, Math.min(30, val[1] / 3)),
+        data: highlightedData,
+        color: '#0d9488',
+        itemStyle: {
+          opacity: 1,
+          borderColor: '#0d9488',
+          borderWidth: 2,
+        },
+        emphasis: {
+          itemStyle: {
+            shadowBlur: 15,
+            shadowColor: 'rgba(13, 148, 136, 0.5)',
+          },
+        },
+        z: 10,
+      })
+    }
+  }
 
   const option: echarts.EChartsOption = {
     color: COLORS,
@@ -129,10 +179,10 @@ function updateChart() {
       trigger: 'item',
       formatter: (params: unknown) => {
         const p = params as { data: [number, number, string]; seriesName: string }
-        const [time, duration] = p.data
+        const [time, duration, gcid] = p.data
         return `
           <div style="padding: 8px;">
-            <div style="font-weight: bold; margin-bottom: 4px;">${p.seriesName}</div>
+            <div style="font-weight: bold; margin-bottom: 4px;">${p.seriesName} #${gcid}</div>
             <div>Start: ${new Date(time).toLocaleString()}</div>
             <div>Duration: ${formatTimePeriod(duration)}</div>
           </div>
@@ -196,6 +246,24 @@ function resizeChart() {
 // Watch for data changes
 watch(
   () => props.events,
+  () => {
+    updateChart()
+  },
+  { deep: true }
+)
+
+// Watch for highlight changes
+watch(
+  () => props.highlightEventIds,
+  () => {
+    updateChart()
+  },
+  { deep: true }
+)
+
+// Watch for time range changes
+watch(
+  () => props.timeRange,
   () => {
     updateChart()
   },
