@@ -1,0 +1,92 @@
+services:
+  gc-analyzer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gc-analyzer:latest
+    container_name: gc-analyzer
+    restart: unless-stopped
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    environment:
+      - SERVER_PORT=8080
+      - GIN_MODE=release
+      - MONGODB_URI=mongodb://mongodb:27017
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-gc_analyzer}
+      - MONGODB_CONNECT_TIMEOUT=${MONGODB_CONNECT_TIMEOUT:-10s}
+      - STORAGE_PATH=/app/data
+      - ANALYZER_LONG_PAUSE_THRESHOLD=${ANALYZER_LONG_PAUSE_THRESHOLD:-100ms}
+      - ANALYZER_FREQUENT_GC_THRESHOLD=${ANALYZER_FREQUENT_GC_THRESHOLD:-500ms}
+      - ANALYZER_DATA_RETENTION_DAYS=${ANALYZER_DATA_RETENTION_DAYS:-14}
+      - ANALYZER_CLEANUP_SCHEDULE_HOUR=${ANALYZER_CLEANUP_SCHEDULE_HOUR:-2}
+    volumes:
+      # Persist data directory
+      - gc-analyzer-data:/app/data
+      # Mount host log directory for analysis (read-only)
+      - ${LOG_MOUNT_PATH:-/var/log}:/host-logs:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - gc-analyzer-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  mongodb:
+    image: mongo:7.0
+    container_name: gc-analyzer-mongodb
+    restart: unless-stopped
+    ports:
+      - "${MONGODB_PORT:-27017}:27017"
+    environment:
+      - MONGO_INITDB_DATABASE=${MONGODB_DATABASE:-gc_analyzer}
+    volumes:
+      # Persist MongoDB data
+      - mongodb-data:/data/db
+      # Optional: MongoDB config
+      - mongodb-config:/data/configdb
+    networks:
+      - gc-analyzer-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Optional: Mongo Express for database management UI
+  mongo-express:
+    image: mongo-express:latest
+    container_name: gc-analyzer-mongo-express
+    restart: unless-stopped
+    ports:
+      - "${MONGO_EXPRESS_PORT:-8081}:8081"
+    environment:
+      - ME_CONFIG_MONGODB_SERVER=mongodb
+      - ME_CONFIG_MONGODB_PORT=27017
+      - ME_CONFIG_BASICAUTH=${MONGO_EXPRESS_BASIC_AUTH:-false}
+      - ME_CONFIG_BASICAUTH_USERNAME=${MONGO_EXPRESS_USERNAME:-admin}
+      - ME_CONFIG_BASICAUTH_PASSWORD=${MONGO_EXPRESS_PASSWORD:-admin}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - gc-analyzer-network
+    profiles:
+      - tools
+
+networks:
+  gc-analyzer-network:
+    driver: bridge
+
+volumes:
+  gc-analyzer-data:
+    name: gc-analyzer-data
+  mongodb-data:
+    name: gc-analyzer-mongodb-data
+  mongodb-config:
+    name: gc-analyzer-mongodb-config
