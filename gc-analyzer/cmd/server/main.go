@@ -14,10 +14,14 @@ import (
 	"gc-analyzer/internal/api/websocket"
 	"gc-analyzer/internal/config"
 	"gc-analyzer/internal/service"
+	"gc-analyzer/internal/static"
 	"gc-analyzer/internal/store"
 
 	"github.com/gin-gonic/gin"
 )
+
+// Version is set at build time
+var Version = "dev"
 
 func main() {
 	// Load configuration
@@ -138,6 +142,38 @@ func main() {
 		// WebSocket endpoint
 		v1.GET("/ws", func(c *gin.Context) {
 			websocketHandler(hub, c)
+		})
+	}
+
+	// Serve embedded static files (frontend)
+	staticFS, err := static.GetStaticFS()
+	if err != nil {
+		log.Printf("Warning: Failed to load static files: %v", err)
+	} else {
+		// Serve static assets
+		router.GET("/assets/*filepath", func(c *gin.Context) {
+			c.FileFromFS(c.Request.URL.Path, staticFS)
+		})
+
+		// Serve index.html for all non-API routes (SPA support)
+		router.NoRoute(func(c *gin.Context) {
+			// Don't serve index.html for API routes or WebSocket
+			if len(c.Request.URL.Path) >= 4 && c.Request.URL.Path[:4] == "/api" {
+				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+				return
+			}
+			if c.Request.URL.Path == "/ws" {
+				c.JSON(http.StatusNotFound, gin.H{"error": "websocket not available"})
+				return
+			}
+
+			// Serve index.html for SPA routes
+			indexHTML, err := static.GetIndexHTML()
+			if err != nil {
+				c.String(http.StatusInternalServerError, "Failed to load index.html")
+				return
+			}
+			c.Data(http.StatusOK, "text/html; charset=utf-8", indexHTML)
 		})
 	}
 
