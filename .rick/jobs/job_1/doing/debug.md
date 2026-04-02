@@ -203,3 +203,115 @@ gc-analyzer/internal/parser/
 ├── g1_test.go        - 单元测试
 └── g1_bench_test.go  - 性能基准测试
 ```
+
+## task3: 实现文件监控和增量读取服务
+
+**分析过程 (Analysis)**:
+- 阅读了 design document 中关于增量日志监控的设计，了解了 fsnotify 集成、防抖处理、日志轮转检测的需求
+- 分析了需要实现的关键功能：
+  - LogWatcher 组件（fsnotify 集成）
+  - 防抖机制（100ms debounce）
+  - 日志轮转检测（文件大小/修改时间变化）
+  - 有界队列和背压控制
+  - 大文件初始加载策略（< 10MB 直接解析，10-100MB 分块读取，> 100MB 后台解析）
+- 选择使用 TDD 方式实现，先写测试再实现功能
+- 选择使用 fsnotify 库监控文件系统事件
+
+**实现步骤 (Implementation)**:
+1. 创建测试文件 (`internal/watcher/watcher_test.go`)：
+   - TestLogWatcher_New - 测试创建 LogWatcher
+   - TestLogWatcher_TailFromEnd - 测试从文件末尾开始监控（tail -f 模式）
+   - TestLogWatcher_ParseFromStart - 测试从头解析已有内容
+   - TestLogWatcher_Debounce - 测试防抖机制
+   - TestLogWatcher_RotationDetection - 测试日志轮转检测
+   - TestLogWatcher_TruncationDetection - 测试文件截断检测
+   - TestLogWatcher_BoundedQueue - 测试有界队列和背压控制
+   - TestLogWatcher_FileDeleted - 测试文件删除处理
+   - TestLogWatcher_IncrementalRead - 测试增量读取
+   - TestFileLoader_SmallFile - 测试小文件直接加载
+   - TestFileLoader_MediumFile - 测试中等文件分块加载
+   - TestFileReader_ReadLines - 测试文件读取器
+   - TestLogWatcher_WithRealGCLog - 使用真实 GC 日志测试
+   - TestLogWatcher_ConcurrentAccess - 测试并发访问
+
+2. 实现 LogWatcher 组件 (`internal/watcher/watcher.go`)：
+   - 实现 LogWatcher 结构体和配置选项
+   - 实现功能性选项模式（WithTailFromEnd, WithDebounce, WithBackpressureMode 等）
+   - 实现 fsnotify 集成，监控文件目录以检测重命名事件
+   - 实现 100ms 防抖机制，合并快速连续的写入事件
+   - 实现日志轮转检测（RENAME + CREATE 事件序列）
+   - 实现文件截断检测（文件大小 < 当前偏移）
+   - 实现文件删除检测（REMOVE 事件）
+   - 实现三种背压模式：Block、DropOldest、DropNewest
+   - 实现回调机制：rotationCallback, errorCallback, dropCallback
+
+3. 实现 FileReader 和 FileLoader (`internal/watcher/filereader.go`)：
+   - FileReader: 带偏移支持的缓冲文件读取器
+   - FileLoader: 根据文件大小选择加载策略
+     - < smallFileThreshold: 直接同步解析
+     - < mediumFileThreshold: 分块读取，显示进度
+     - > mediumFileThreshold: 后台 goroutine 解析（当前复用分块逻辑）
+   - Progress 结构体：跟踪解析进度
+
+**遇到的问题 (Issues)**:
+1. TestLogWatcher_RotationDetection 测试失败 - 预期 RotationTypeRotate 但得到 RotationTypeCreate
+   - 原因：日志轮转时，重命名旧文件并创建新文件，CREATE 事件先于 RENAME 事件被处理
+   - 解决：在 handleCreate 中检测是否为轮转场景（offset > 0 且新文件大小小于旧文件），若是则发送 RotationTypeRotate
+
+2. TestLogWatcher_FileDeleted 测试失败 - 预期收到错误回调但未收到
+   - 原因：文件删除产生 REMOVE 事件，但未实现 handleRemove 方法
+   - 解决：添加 handleRemove 方法，在收到 REMOVE 事件时调用 errorCallback
+
+3. TestLogWatcher_WithRealGCLog 超时 - 55k 行的测试在 30 秒后超时
+   - 原因：channel 缓冲区（1000）小于文件行数（55132），emitLine 阻塞
+   - 解决：将 channel 缓冲区大小设置为 lineCount + 1000
+
+**验证结果 (Verification)**:
+- 测试命令：`go test -v -timeout 60s ./internal/watcher/`
+- 测试输出：
+  ```
+  === RUN   TestLogWatcher_New
+  --- PASS: TestLogWatcher_New (0.00s)
+  === RUN   TestLogWatcher_TailFromEnd
+  --- PASS: TestLogWatcher_TailFromEnd (0.16s)
+  === RUN   TestLogWatcher_ParseFromStart
+  --- PASS: TestLogWatcher_ParseFromStart (0.00s)
+  === RUN   TestLogWatcher_Debounce
+  --- PASS: TestLogWatcher_Debounce (1.05s)
+  === RUN   TestLogWatcher_RotationDetection
+  --- PASS: TestLogWatcher_RotationDetection (0.15s)
+  === RUN   TestLogWatcher_TruncationDetection
+  --- PASS: TestLogWatcher_TruncationDetection (0.20s)
+  === RUN   TestLogWatcher_BoundedQueue
+  --- PASS: TestLogWatcher_BoundedQueue (0.25s)
+  === RUN   TestLogWatcher_FileDeleted
+  --- PASS: TestLogWatcher_FileDeleted (0.05s)
+  === RUN   TestLogWatcher_IncrementalRead
+  --- PASS: TestLogWatcher_IncrementalRead (0.35s)
+  === RUN   TestFileLoader_SmallFile
+  --- PASS: TestFileLoader_SmallFile (0.00s)
+  === RUN   TestFileLoader_MediumFile
+  --- PASS: TestFileLoader_MediumFile (1.01s)
+  === RUN   TestFileReader_ReadLines
+  --- PASS: TestFileReader_ReadLines (0.00s)
+  === RUN   TestFileReader_ReadFromOffset
+  --- PASS: TestFileReader_ReadFromOffset (0.00s)
+  === RUN   TestParseProgress
+  --- PASS: TestParseProgress (0.00s)
+  === RUN   TestLogWatcher_WithRealGCLog
+  --- PASS: TestLogWatcher_WithRealGCLog (0.01s)
+  === RUN   TestLogWatcher_ConcurrentAccess
+  --- PASS: TestLogWatcher_ConcurrentAccess (1.05s)
+  PASS
+  ok  	gc-analyzer/internal/watcher	4.284s
+  ```
+- 结论：✅ 通过
+
+**文件清单**:
+```
+gc-analyzer/internal/watcher/
+├── watcher.go        - LogWatcher 实现（fsnotify、debounce、rotation、backpressure）
+├── watcher_test.go   - LogWatcher 测试
+└── filereader.go     - FileReader 和 FileLoader 实现
+```
+
